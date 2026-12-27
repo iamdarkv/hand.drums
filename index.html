@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trống Tay</title>
+<style>
+:root{color-scheme:dark;--bg:#2a0f12;--skin:#f1dfbd;--lacquer:#a8231f;--brass:#e0a526}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--skin);font:16px/1.5 system-ui,sans-serif;text-align:center;padding:16px}
+h1{font:700 2rem Georgia,serif;margin:0 0 12px}
+button{font:inherit;padding:10px 18px;margin:4px;border:2px solid var(--brass);border-radius:999px;background:transparent;color:var(--skin);cursor:pointer}
+button.on,#start{background:var(--lacquer)}
+canvas{width:100%;max-width:960px;border:6px solid var(--lacquer);border-radius:12px;background:#000;display:block;margin:12px auto}
+video{display:none}
+</style>
+</head>
+<body>
+<h1>Trống Tay</h1>
+<button id="start">Bật camera</button>
+<button id="pad" class="on">Gõ vào mặt trống</button>
+<button id="gest">Cử chỉ tay</button>
+<p id="msg">Bấm “Bật camera” và cho phép truy cập.</p>
+<canvas id="c" width="640" height="480"></canvas>
+<p>Nghe thử cả bộ trống:</p>
+<div id="kit"></div>
+<video id="v" playsinline muted></video>
+<script type="module" src="app.js"></script>
+</body>
+</html>
