@@ -3,50 +3,66 @@ const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/h
 const $ = id => document.getElementById(id);
 const video = $('v'), canvas = $('c'), ctx = canvas.getContext('2d'), msg = $('msg');
 
-// ---------- Âm thanh: tổng hợp bằng Web Audio, không cần file ----------
-let ac, noise;
-function tone(from, to, dur, vol = 1) {
-  const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
-  o.frequency.setValueAtTime(from, t);
-  o.frequency.exponentialRampToValueAtTime(to, t + dur);
-  g.gain.setValueAtTime(vol, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  o.connect(g).connect(ac.destination);
-  o.start(t); o.stop(t + dur);
-}
-function hiss(freq, dur, vol = 0.7) {
-  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(), t = ac.currentTime;
-  s.buffer = noise; f.type = 'highpass'; f.frequency.value = freq;
-  g.gain.setValueAtTime(vol, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  s.connect(f).connect(g).connect(ac.destination);
-  s.start(t); s.stop(t + dur);
-}
-// Tiếng kim loại: nhiều sóng vuông lệch tần số, lọc cao
-function metal(dur, vol, cut) {
-  const g = ac.createGain(), f = ac.createBiquadFilter(), t = ac.currentTime;
-  f.type = 'highpass'; f.frequency.value = cut;
-  g.gain.setValueAtTime(vol, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  f.connect(g).connect(ac.destination);
-  for (const hz of [205, 304, 370, 523, 540, 800]) {
-    const o = ac.createOscillator();
-    o.type = 'square'; o.frequency.value = hz * 1.7;
-    o.connect(f); o.start(t); o.stop(t + dur);
-  }
-}
-const DRUMS = {
-  kick:   { name: 'Trống cái',  play: () => tone(150, 40, 0.45) },
-  snare:  { name: 'Snare',      play: () => { hiss(1200, 0.2); tone(220, 120, 0.12, 0.6); } },
-  rim:    { name: 'Gõ vành',    play: () => { tone(1700, 900, 0.04, 0.6); hiss(3000, 0.03, 0.4); } },
-  hat:    { name: 'Hi-hat đóng', play: () => metal(0.07, 0.3, 7000) },
-  open:   { name: 'Hi-hat mở',  play: () => metal(0.5, 0.3, 7000) },
-  tom1:   { name: 'Tom cao',    play: () => tone(300, 150, 0.28) },
-  tom2:   { name: 'Tom trung',  play: () => tone(220, 100, 0.34) },
-  floor:  { name: 'Tom sàn',    play: () => tone(140, 60, 0.5) },
-  crash:  { name: 'Crash',      play: () => { hiss(4000, 1.3, 0.4); metal(1.0, 0.12, 5000); } },
-  ride:   { name: 'Ride',       play: () => { metal(0.9, 0.15, 5000); tone(520, 515, 0.5, 0.12); } },
+// ---------- Tiếng trống rock: tính sẵn một lần, khi đánh chỉ phát lại ----------
+let ac, out;
+const buffers = {};
+const TAU = Math.PI * 2;
+// Trống da: cao độ rơi nhanh + tiếng dùi (click) + tiếng ồn (dây/mặt trống)
+const skin = (f0, f1, decay, noiseAmt = 0, noiseDecay = 0.1, click = 0.5) => {
+  let ph = 0;
+  return (t, n, sr) => {
+    ph += TAU * (f1 + (f0 - f1) * Math.exp(-t * 30)) / sr;
+    return Math.sin(ph) * Math.exp(-t / decay) * 1.3
+      + n * noiseAmt * Math.exp(-t / noiseDecay)
+      + n * click * Math.exp(-t / 0.004);
+  };
 };
+// Chũm choẹ: tiếng ồn sáng + nhiều sóng lệch tần số
+const cymbal = (decay, ring = 0.35, bell = 0) => {
+  let prev = 0;
+  return (t, n) => {
+    const hp = n - prev; prev = n;
+    let m = 0;
+    for (const f of [3150, 4270, 5330, 6710, 8190, 9870]) m += Math.sign(Math.sin(TAU * f * t));
+    return (hp * 0.45 + m / 6 * ring) * Math.exp(-t / decay)
+      + bell * Math.sin(TAU * 540 * t) * Math.exp(-t / 0.5);
+  };
+};
+// [tên, độ dài (giây), độ méo, độ vang phòng, âm lượng, hàm tạo sóng]
+const DRUMS = {
+  kick:  ['Trống cái',   0.6, 3.0, 0.10, 1.0, () => skin(170, 48, 0.18, 0, 0.1, 0.9)],
+  snare: ['Snare',       0.6, 2.8, 0.30, 0.9, () => skin(330, 185, 0.09, 1.1, 0.13, 0.8)],
+  rim:   ['Gõ vành',     0.25, 2.0, 0.25, 0.7, () => skin(1800, 850, 0.02, 0.3, 0.02, 1)],
+  hat:   ['Hi-hat đóng', 0.15, 1.5, 0.05, 0.5, () => cymbal(0.035)],
+  open:  ['Hi-hat mở',   0.9, 1.5, 0.08, 0.5, () => cymbal(0.3)],
+  tom1:  ['Tom cao',     0.7, 2.2, 0.25, 0.9, () => skin(300, 170, 0.18, 0.25, 0.04)],
+  tom2:  ['Tom trung',   0.8, 2.2, 0.25, 0.9, () => skin(230, 125, 0.22, 0.25, 0.04)],
+  floor: ['Tom sàn',     1.0, 2.4, 0.25, 1.0, () => skin(160, 80, 0.3, 0.25, 0.05)],
+  crash: ['Crash',       2.2, 1.4, 0.20, 0.7, () => cymbal(0.7, 0.3)],
+  ride:  ['Ride',        1.8, 1.2, 0.10, 0.5, () => cymbal(0.45, 0.25, 0.5)],
+};
+function render([, dur, drive, room, vol, make]) {
+  const sr = ac.sampleRate, len = Math.floor(dur * sr), gen = make();
+  const buf = ac.createBuffer(1, len, sr), d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++)
+    d[i] = Math.tanh(gen(i / sr, Math.random() * 2 - 1, sr) * drive);
+  for (const [sec, g] of [[0.029, 1], [0.043, 0.8]]) { // vang phòng
+    const k = Math.floor(sec * sr);
+    for (let i = k; i < len; i++) d[i] += d[i - k] * room * g;
+  }
+  let peak = 0;
+  for (const v of d) peak = Math.max(peak, Math.abs(v));
+  const fade = Math.floor(sr * 0.02);
+  for (let i = 0; i < len; i++) d[i] *= vol / peak * Math.min(1, (len - i) / fade);
+  return buf;
+}
+let openHat;
+function play(id) {
+  const src = ac.createBufferSource();
+  src.buffer = buffers[id]; src.connect(out); src.start();
+  if (id === 'hat') try { openHat?.stop(); } catch {} // đóng hi-hat thì tắt tiếng mở
+  if (id === 'open') openHat = src;
+}
 
 // Vị trí mặt trống (tỉ lệ theo khung hình): chũm choẹ trên, tom giữa, trống dưới
 const PADS = [
@@ -58,8 +74,8 @@ const PADS = [
 let mode = 'pad', flashText = '', flashUntil = 0;
 const state = {};
 function hit(id) {
-  DRUMS[id].play();
-  flashText = DRUMS[id].name; flashUntil = performance.now() + 500;
+  play(id);
+  flashText = DRUMS[id][0]; flashUntil = performance.now() + 500;
   PADS.find(p => p.id === id).flash = performance.now() + 150;
 }
 
@@ -86,7 +102,7 @@ function handle(hand, key) {
   } else {
     const n = countFingers(hand);
     s.frames = n === s.cand ? s.frames + 1 : 1; s.cand = n;
-    if (s.frames === 3 && n !== s.last) { s.last = n; hit(BY_COUNT[key.startsWith('Left') ? 'phai' : 'trai'][n]); }
+    if (s.frames === 2 && n !== s.last) { s.last = n; hit(BY_COUNT[key.startsWith('Left') ? 'phai' : 'trai'][n]); }
   }
   ctx.fillStyle = '#e0a526';
   ctx.beginPath(); ctx.arc(x, y, 12, 0, 7); ctx.fill();
@@ -103,7 +119,7 @@ function draw(hands, labels) {
     ctx.fill();
     ctx.lineWidth = 8; ctx.strokeStyle = '#a8231f'; ctx.stroke();
     ctx.fillStyle = '#2a0f12'; ctx.font = `bold ${w * 0.028}px sans-serif`;
-    ctx.fillText(DRUMS[p.id].name, p.x * w, p.y * h);
+    ctx.fillText(DRUMS[p.id][0], p.x * w, p.y * h);
   }
   const seen = new Set();
   hands.forEach((hand, i) => { const k = labels[i]; seen.add(k); handle(hand, k); });
@@ -117,14 +133,16 @@ function draw(hands, labels) {
 // ---------- Âm thanh khởi tạo và nút nghe thử ----------
 function initAudio() {
   if (ac) return ac.resume();
-  ac = new AudioContext();
-  noise = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
-  noise.getChannelData(0).forEach((_, i, d) => d[i] = Math.random() * 2 - 1);
+  ac = new AudioContext({ latencyHint: 'interactive' });
+  out = ac.createDynamicsCompressor(); // ép tiếng cho chắc, không bị vỡ
+  out.threshold.value = -12; out.ratio.value = 4; out.attack.value = 0.003;
+  out.connect(ac.destination);
+  for (const id in DRUMS) buffers[id] = render(DRUMS[id]);
 }
-for (const [id, drum] of Object.entries(DRUMS)) {
+for (const [id, [name]] of Object.entries(DRUMS)) {
   const btn = document.createElement('button');
-  btn.textContent = drum.name;
-  btn.onclick = () => { initAudio(); drum.play(); };
+  btn.textContent = name;
+  btn.onpointerdown = () => { initAudio(); play(id); };
   $('kit').append(btn);
 }
 
@@ -149,10 +167,11 @@ $('start').onclick = async () => {
     initAudio();
     const { HandLandmarker, FilesetResolver } = await import(`${CDN}/vision_bundle.mjs`);
     const files = await FilesetResolver.forVisionTasks(`${CDN}/wasm`);
-    const detector = await HandLandmarker.createFromOptions(files, {
-      baseOptions: { modelAssetPath: MODEL }, runningMode: 'VIDEO', numHands: 2,
+    const create = delegate => HandLandmarker.createFromOptions(files, {
+      baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'VIDEO', numHands: 2,
     });
-    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640 } });
+    const detector = await create('GPU').catch(() => create('CPU'));
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 60 } } });
     await video.play();
     canvas.width = video.videoWidth; canvas.height = video.videoHeight;
     $('start').hidden = true;
